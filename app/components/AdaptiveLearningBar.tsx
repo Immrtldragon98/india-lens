@@ -10,8 +10,10 @@ export default function AdaptiveLearningBar(){
   useEffect(()=>{
     const apply=(incoming?:any)=>{
       try{
-        const raw=localStorage.getItem(key);
-        const saved=incoming||(raw?JSON.parse(raw):defaultLearningProfile);
+        const saved=incoming??(()=>{
+          const raw=localStorage.getItem(key);
+          return raw?JSON.parse(raw):defaultLearningProfile;
+        })();
         const merged={...defaultLearningProfile,...saved,domains:{...defaultLearningProfile.domains,...saved?.domains}};
         if(merged.auto)merged.level=recommendedLevel(merged);
         setProfile(merged);

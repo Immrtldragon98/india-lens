@@ -55,10 +55,9 @@ export async function readJsonLimited(req:Request,maxBytes=100_000){
 }
 
 export async function fetchWithTimeout(input:RequestInfo|URL,init:RequestInit={},timeoutMs=12_000){
-  const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),timeoutMs);
-  try{return await fetch(input,{...init,signal:controller.signal})}
-  finally{clearTimeout(timer)}
+  const deadline=AbortSignal.timeout(timeoutMs);
+  const signal=init.signal?AbortSignal.any([init.signal,deadline]):deadline;
+  return fetch(input,{...init,signal});
 }
 
 export function safeError(e:unknown,fallback:string){

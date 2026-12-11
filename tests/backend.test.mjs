@@ -40,8 +40,11 @@ test("malformed JSON maps to a client error and internal details remain private"
 
 test("upstream fetch is aborted when its deadline expires",async()=>{
   const original=globalThis.fetch;
-  globalThis.fetch=(_input,init)=>new Promise((_resolve,reject)=>init.signal.addEventListener("abort",()=>reject(init.signal.reason),{once:true}));
-  try{await assert.rejects(fetchWithTimeout("https://test.local",{},5),{name:"AbortError"})}
+  globalThis.fetch=(_input,init)=>new Promise((resolve,reject)=>{
+    const fallback=setTimeout(()=>resolve(new Response("{}")),500);
+    init.signal.addEventListener("abort",()=>{clearTimeout(fallback);reject(init.signal.reason)},{once:true});
+  });
+  try{await assert.rejects(fetchWithTimeout("https://test.local",{},25),{name:"TimeoutError"})}
   finally{globalThis.fetch=original}
 });
 

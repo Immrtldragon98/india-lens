@@ -1,6 +1,12 @@
 name: Daily data refresh
 
 on:
+  pull_request:
+    branches: [main]
+    paths: [".github/workflows/daily-ingest.yml"]
+  push:
+    branches: [main]
+    paths: [".github/workflows/daily-ingest.yml"]
   schedule:
     - cron: "30 2 * * *"
   workflow_dispatch:
@@ -14,10 +20,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check production health
-        run: curl --fail --retry 3 --retry-delay 10 --max-time 30 https://india-lens-web.onrender.com/api/health
+        run: curl --fail --retry 3 --retry-delay 10 --max-time 30 https://india-lens-web-prsk.onrender.com/api/health
       - name: Refresh economy snapshot
-        run: curl --fail --retry 3 --retry-delay 10 --max-time 90 https://india-lens-web.onrender.com/api/economy > /dev/null
+        run: curl --fail --retry 3 --retry-delay 10 --max-time 90 https://india-lens-web-prsk.onrender.com/api/economy > /dev/null
       - name: Refresh free-data cache
-        run: curl --fail --retry 3 --retry-delay 10 --max-time 90 https://india-lens-web.onrender.com/api/free-data > /dev/null
+        run: curl --fail --retry 3 --retry-delay 10 --max-time 90 https://india-lens-web-prsk.onrender.com/api/free-data > /dev/null
       - name: Warm market overview
-        run: curl --fail --retry 3 --retry-delay 10 --max-time 90 https://india-lens-web.onrender.com/api/market/overview > /dev/null
+        run: curl --fail --retry 3 --retry-delay 10 --max-time 90 https://india-lens-web-prsk.onrender.com/api/market/overview > /dev/null
