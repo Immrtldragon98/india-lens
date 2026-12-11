@@ -75,3 +75,21 @@ test("learning depth changes remain consistent when browser storage is blocked",
   await expect(page.locator(".adaptiveBar")).toContainText("Simple explorer");
   await expect(page.locator("html")).toHaveAttribute("data-learning","simple");
 });
+
+test("learning mode selection exposes pressed state and supports keyboard activation",async({page})=>{
+  await page.route("**/api/market/overview",r=>r.fulfill({json:overview}));
+  await page.route("**/api/market/newcomers",r=>r.fulfill({json:{items:[]}}));
+  await page.route("**/api/providers",r=>r.fulfill({json:{providers:[]}}));
+  await page.goto("/");
+  const buttons=page.locator(".adaptiveButtons");
+  await expect(buttons.getByRole("button",{name:"Auto",exact:true,pressed:true})).toBeVisible();
+  const deep=buttons.getByRole("button",{name:"Deep",exact:true});
+  await deep.focus();
+  await page.keyboard.press("Space");
+  await expect(buttons.getByRole("button",{name:"Deep",exact:true,pressed:true})).toBeVisible();
+  await expect(buttons.getByRole("button",{name:"Auto",exact:true,pressed:false})).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-learning","deep");
+  await buttons.getByRole("button",{name:"Auto",exact:true}).click();
+  await expect(buttons.getByRole("button",{name:"Auto",exact:true,pressed:true})).toBeVisible();
+  await expect(buttons.getByRole("button",{name:"Deep",exact:true,pressed:false})).toBeVisible();
+});

@@ -1,5 +1,6 @@
-type Bucket={start:number;count:number};
+type Bucket={start:number;count:number;expiresAt:number};
 const buckets=new Map<string,Bucket>();
+let nextCleanupAt=0;
 
 export function clientIp(req:Request){
   const h=req.headers;
@@ -8,15 +9,16 @@ export function clientIp(req:Request){
 
 export function rateLimit(req:Request,scope:string,limit:number,windowMs=600_000){
   const now=Date.now(),key=scope+":"+clientIp(req);
+  if(buckets.size>5000&&now>=nextCleanupAt){
+    nextCleanupAt=now+1000;
+    for(const [k,v] of buckets)if(now>=v.expiresAt)buckets.delete(k);
+  }
   const current=buckets.get(key);
   if(!current||now-current.start>=windowMs){
-    buckets.set(key,{start:now,count:1});
+    buckets.set(key,{start:now,count:1,expiresAt:now+windowMs});
     return {ok:true,remaining:limit-1,retryAfter:0};
   }
   current.count++;
-  if(buckets.size>5000){
-    for(const [k,v] of buckets)if(now-v.start>=windowMs)buckets.delete(k);
-  }
   const retryAfter=Math.max(1,Math.ceil((windowMs-(now-current.start))/1000));
   return {ok:current.count<=limit,remaining:Math.max(0,limit-current.count),retryAfter};
 }

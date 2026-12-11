@@ -37,10 +37,10 @@ export default function AdaptiveLearningBar(){
   return <div className="adaptiveBar">
     <div><small>INDIA LENS LEARNING MODE</small><b>{profile.level==="simple"?"Simple explorer":profile.level==="learner"?"Growing learner":"Deep investigator"}</b><span>{profile.auto?"Adapts as you learn":"Manual depth"}</span></div>
     <div className="adaptiveButtons">
-      <button className={!profile.auto&&profile.level==="simple"?"on":""} onClick={()=>choose("simple")}>Simple</button>
-      <button className={!profile.auto&&profile.level==="learner"?"on":""} onClick={()=>choose("learner")}>Learn more</button>
-      <button className={!profile.auto&&profile.level==="deep"?"on":""} onClick={()=>choose("deep")}>Deep</button>
-      <button className={profile.auto?"on":""} onClick={auto}>Auto</button>
+      <button aria-pressed={!profile.auto&&profile.level==="simple"} className={!profile.auto&&profile.level==="simple"?"on":""} onClick={()=>choose("simple")}>Simple</button>
+      <button aria-pressed={!profile.auto&&profile.level==="learner"} className={!profile.auto&&profile.level==="learner"?"on":""} onClick={()=>choose("learner")}>Learn more</button>
+      <button aria-pressed={!profile.auto&&profile.level==="deep"} className={!profile.auto&&profile.level==="deep"?"on":""} onClick={()=>choose("deep")}>Deep</button>
+      <button aria-pressed={profile.auto} className={profile.auto?"on":""} onClick={auto}>Auto</button>
     </div>
   </div>
 }
