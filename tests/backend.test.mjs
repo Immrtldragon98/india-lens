@@ -1,0 +1,46 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readJsonLimited,safeError,fetchWithTimeout} from "../lib/server/security.ts";
+import {technicalAnalysis} from "../lib/market-lens/technical.ts";
+
+function candles(count,price=100){return Array.from({length:count},(_,i)=>({time:i,open:price,high:price,low:price,close:price,volume:1000}))}
+
+test("flat price history has neutral RSI and zero volatility",()=>{
+  const result=technicalAnalysis(candles(220));
+  assert.equal(result.rsi14,50);
+  assert.equal(result.trend,"sideways");
+  assert.equal(result.annualizedVolPct,0);
+  assert.equal(result.atr14,0);
+});
+
+test("insufficient price history does not produce technical analysis",()=>{
+  assert.equal(technicalAnalysis(candles(19)),null);
+});
+
+test("JSON body limits count UTF-8 bytes without relying on Content-Length",async()=>{
+  const body=JSON.stringify({text:"é".repeat(10)});
+  await assert.rejects(readJsonLimited(new Request("https://test.local",{method:"POST",body}),25),/REQUEST_TOO_LARGE/);
+  assert.deepEqual(await readJsonLimited(new Request("https://test.local",{method:"POST",body}),100),{text:"é".repeat(10)});
+});
+
+test("oversized streams are cancelled before the rest is consumed",async()=>{
+  let cancelled=false;
+  const body=new ReadableStream({start(controller){controller.enqueue(new Uint8Array(20))},cancel(){cancelled=true}});
+  await assert.rejects(readJsonLimited(new Request("https://test.local",{method:"POST",body,duplex:"half"}),10),/REQUEST_TOO_LARGE/);
+  assert.equal(cancelled,true);
+});
+
+test("malformed JSON maps to a client error and internal details remain private",async()=>{
+  let caught;
+  try{await readJsonLimited(new Request("https://test.local",{method:"POST",body:"{"}))}catch(error){caught=error}
+  assert.deepEqual(safeError(caught,"Research failed"),{message:"Invalid JSON request.",status:400});
+  assert.deepEqual(safeError(new Error("secret configuration"),"Research failed"),{message:"Research failed",status:500});
+  assert.deepEqual(safeError(new SyntaxError("upstream JSON failed"),"Research failed"),{message:"Research failed",status:500});
+});
+
+test("upstream fetch is aborted when its deadline expires",async()=>{
+  const original=globalThis.fetch;
+  globalThis.fetch=(_input,init)=>new Promise((_resolve,reject)=>init.signal.addEventListener("abort",()=>reject(init.signal.reason),{once:true}));
+  try{await assert.rejects(fetchWithTimeout("https://test.local",{},5),{name:"AbortError"})}
+  finally{globalThis.fetch=original}
+});

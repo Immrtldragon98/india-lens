@@ -37,9 +37,21 @@ export function validateSymbol(value:unknown){
 export async function readJsonLimited(req:Request,maxBytes=100_000){
   const declared=Number(req.headers.get("content-length")||0);
   if(declared>maxBytes)throw new Error("REQUEST_TOO_LARGE");
-  const text=await req.text();
-  if(text.length>maxBytes)throw new Error("REQUEST_TOO_LARGE");
-  return text?JSON.parse(text):{};
+  const reader=req.body?.getReader();
+  if(!reader)return {};
+  const chunks:Uint8Array[]=[];let total=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      total+=value.byteLength;
+      if(total>maxBytes){await reader.cancel();throw new Error("REQUEST_TOO_LARGE")}
+      chunks.push(value);
+    }
+  }finally{reader.releaseLock()}
+  const bytes=new Uint8Array(total);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
+  const text=new TextDecoder().decode(bytes);
+  try{return text?JSON.parse(text):{}}catch{throw new Error("INVALID_JSON")}
 }
 
 export async function fetchWithTimeout(input:RequestInfo|URL,init:RequestInit={},timeoutMs=12_000){
@@ -51,5 +63,6 @@ export async function fetchWithTimeout(input:RequestInfo|URL,init:RequestInit={}
 
 export function safeError(e:unknown,fallback:string){
   if(e instanceof Error&&e.message==="REQUEST_TOO_LARGE")return {message:"Request is too large.",status:413};
+  if(e instanceof Error&&e.message==="INVALID_JSON")return {message:"Invalid JSON request.",status:400};
   return {message:fallback,status:500};
 }

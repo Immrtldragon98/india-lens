@@ -1,3 +1,4 @@
+import {fetchWithTimeout} from "../server/security";
 import {db} from "../db";
 import {fetchCompanyEvidence,fundamentalAnalysis} from "./fundamentals";
 import {technicalAnalysis} from "./technical";
@@ -8,7 +9,7 @@ function round(n:number|null,d=2){if(n==null||!Number.isFinite(n))return null;co
 async function grokSynthesis(payload:any){
   const key=process.env.XAI_API_KEY;if(!key)return null;
   try{
-    const r=await fetch("https://api.x.ai/v1/responses",{method:"POST",headers:{"content-type":"application/json",authorization:`Bearer ${key}`},body:JSON.stringify({
+    const r=await fetchWithTimeout("https://api.x.ai/v1/responses",{method:"POST",headers:{"content-type":"application/json",authorization:`Bearer ${key}`},body:JSON.stringify({
       model:process.env.XAI_MODEL||"grok-4.6",
       store:false,
       input:[

@@ -25,7 +25,7 @@ export default function AdaptiveLearningBar(){
   },[]);
 
   function save(next:LearningProfile){
-    setProfile(next);localStorage.setItem(key,JSON.stringify(next));
+    setProfile(next);try{localStorage.setItem(key,JSON.stringify(next))}catch{}
     document.documentElement.dataset.learning=next.level;
     window.dispatchEvent(new CustomEvent("india-lens-learning-change",{detail:next}));
   }

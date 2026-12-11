@@ -1,3 +1,4 @@
+import {fetchWithTimeout} from "../server/security";
 import {marketCompanies} from "../market-universe";
 
 function v(x:any){return typeof x==="number"?x:null}
@@ -11,7 +12,7 @@ export async function fetchCompanyEvidence(symbol:string){
   try{
     const modules="assetProfile,summaryDetail,defaultKeyStatistics,financialData,price";
     const url=`https://query2.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(company.yahoo)}?modules=${modules}`;
-    const r=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:1800}});
+    const r=await fetchWithTimeout(url,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:1800}});
     if(r.ok){
       const j:any=await r.json();const q=j?.quoteSummary?.result?.[0]||{};
       profile=q.assetProfile||{};summary=q.summaryDetail||{};stats=q.defaultKeyStatistics||{};financial=q.financialData||{};price=q.price||{};
@@ -19,7 +20,7 @@ export async function fetchCompanyEvidence(symbol:string){
   }catch{}
 
   const chartUrl=`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(company.yahoo)}?range=1y&interval=1d&includePrePost=false&events=div%2Csplits`;
-  const cr=await fetch(chartUrl,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:300}});
+  const cr=await fetchWithTimeout(chartUrl,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:300}});
   if(!cr.ok)throw new Error("Price history is temporarily unavailable.");
   const cj:any=await cr.json();const result=cj?.chart?.result?.[0];if(!result)throw new Error("No price history returned.");
   const q=result.indicators?.quote?.[0]||{};const ts=result.timestamp||[];

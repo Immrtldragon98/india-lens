@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 
 type Snap={symbol:string;name:string;sector:string;industry:string;price:number|null;dayPct:number|null;weekPct:number|null;monthPct:number|null;asOf:string|null;source:string};
 type Sector={sector:string;dayPct:number|null;leader:Snap|null;companies:Snap[]};
@@ -16,34 +16,48 @@ export default function MarketDashboard(){
   const [query,setQuery]=useState("");
   const [universeMatches,setUniverseMatches]=useState<any[]>([]);
   const [error,setError]=useState("");
+  const [loading,setLoading]=useState(false);
+  const [searching,setSearching]=useState(false);
+  const loadingRef=useRef(false);
 
   async function load(){
-    setError("");
+    if(loadingRef.current)return;
+    loadingRef.current=true;setLoading(true);setError("");
     try{
-      const [a,b,c]=await Promise.all([
-        fetch("/api/market/overview",{cache:"no-store"}),
-        fetch("/api/market/newcomers",{cache:"no-store"}),
-        fetch("/api/providers",{cache:"no-store"})
+      const [a,b,c]=await Promise.allSettled([
+        fetch("/api/market/overview",{cache:"no-store"}).then(async r=>{if(!r.ok)throw new Error("Market feed unavailable");return r.json()}),
+        fetch("/api/market/newcomers",{cache:"no-store"}).then(async r=>r.ok?r.json():null),
+        fetch("/api/providers",{cache:"no-store"}).then(async r=>r.ok?r.json():null)
       ]);
-      if(!a.ok)throw new Error("Market feed unavailable");
-      setData(await a.json());
-      if(b.ok)setNewcomers((await b.json()).items||[]);
-      if(c.ok)setProviders((await c.json()).providers||[]);
+      if(b.status==="fulfilled"&&b.value)setNewcomers(b.value.items||[]);
+      if(c.status==="fulfilled"&&c.value)setProviders(c.value.providers||[]);
+      if(a.status==="rejected")throw a.reason;
+      setData(a.value);
     }catch(e:any){setError(e?.message||"Unable to load market data");}
+    finally{loadingRef.current=false;setLoading(false)}
   }
 
   useEffect(()=>{load();const id=setInterval(load,300000);return()=>clearInterval(id)},[]);
   useEffect(()=>{
     const q=query.trim();
-    if(q.length<2){setUniverseMatches([]);return}
-    const id=setTimeout(()=>{fetch("/api/market/search?q="+encodeURIComponent(q)).then(r=>r.json()).then(j=>setUniverseMatches(j.items||[])).catch(()=>setUniverseMatches([]))},250);
-    return()=>clearTimeout(id);
+    setUniverseMatches([]);
+    if(q.length<2){setSearching(false);return}
+    let active=true;const controller=new AbortController();setSearching(true);
+    const id=setTimeout(async()=>{
+      try{
+        const r=await fetch("/api/market/search?q="+encodeURIComponent(q),{signal:controller.signal});
+        if(!r.ok)throw new Error("Search unavailable");
+        const j=await r.json();if(active)setUniverseMatches(j.items||[]);
+      }catch{if(active)setUniverseMatches([])}
+      finally{if(active)setSearching(false)}
+    },250);
+    return()=>{active=false;clearTimeout(id);controller.abort()};
   },[query]);
 
   const leaders=useMemo(()=>{
     if(!data)return[];
     return data.sectors.map(s=>{
-      const sorted=[...s.companies].sort((a,b)=>((b as any)[period]??-999)-((a as any)[period]??-999));
+      const sorted=s.companies.filter(c=>c[period]!=null).sort((a,b)=>((b as any)[period]??-999)-((a as any)[period]??-999));
       return {...s,leader:sorted[0]||null,periodPct:sorted[0]?.[period]??null};
     }).sort((a,b)=>(b.periodPct??-999)-(a.periodPct??-999));
   },[data,period]);
@@ -62,7 +76,7 @@ export default function MarketDashboard(){
         <button onClick={()=>setPeriod("dayPct")} className={period==="dayPct"?"on":""}>1D</button>
         <button onClick={()=>setPeriod("weekPct")} className={period==="weekPct"?"on":""}>1W</button>
         <button onClick={()=>setPeriod("monthPct")} className={period==="monthPct"?"on":""}>1M</button>
-        <button onClick={load}>Refresh</button>
+        <button onClick={load} disabled={loading}>{loading?"Refreshing…":"Refresh"}</button>
       </div>
     </div>
 
@@ -73,15 +87,15 @@ export default function MarketDashboard(){
     </div>
 
     <div className="marketSearch">
-      <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the NSE universe by company or symbol…"/>
+      <input aria-label="Search companies" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the NSE universe by company or symbol…"/>
       {query&&<div className="searchResults">
         {matches.map(x=><div key={"tracked-"+x.symbol}><span><b>{x.symbol}</b>{x.name}<small>{x.sector} · {x.industry} · tracked analysis</small></span><span className={(x.dayPct??0)>=0?"pos":"neg"}>₹{fmt(x.price)}<small>{pct(x.dayPct)}</small></span></div>)}
         {universeMatches.filter((u:any)=>!matches.some(x=>x.symbol===u.symbol)).slice(0,10).map((u:any)=><div key={"nse-"+u.symbol}><span><b>{u.symbol}</b>{u.name}<small>NSE equity · daily instrument master</small></span><span><small>{u.isin||"NSE"}</small></span></div>)}
-        {!matches.length&&!universeMatches.length&&<p>No NSE company matched.</p>}
+        {!matches.length&&!universeMatches.length&&<p>{searching?"Searching NSE companies…":query.trim().length<2?"Enter at least two characters.":"No NSE company matched."}</p>}
       </div>}
     </div>
 
-    {error&&<div className="marketError">{error}</div>}
+    {error&&<div role="alert" className="marketError">{error}</div>}
     {!data&&!error&&<div className="marketLoading">Loading market feeds…</div>}
 
     {data&&<>
@@ -108,10 +122,10 @@ export default function MarketDashboard(){
     <div className="marketColumns">
       <div className="marketBlock">
         <div className="blockTitle"><div><p>NEWCOMERS</p><h3>Recent IPO / listing watch</h3></div></div>
-        <div className="newcomers">{newcomers.map((x,i)=><article key={(x.symbol||x.name)+i}><span>{x.symbol||"IPO"}</span><h4>{x.name}</h4><p>{x.status||"Listed"}{x.listingDate?` · ${x.listingDate}`:""}</p><small>{x.source}</small></article>)}</div>
+        {!newcomers.length&&<p>No verified recent listing data is available.</p>}<div className="newcomers">{newcomers.map((x,i)=><article key={(x.symbol||x.name)+i}><span>{x.symbol||"IPO"}</span><h4>{x.name}</h4><p>{x.status||"Listed"}{x.listingDate?` · ${x.listingDate}`:""}</p><small>{x.source}</small></article>)}</div>
       </div>
       <div className="marketBlock">
-        <div className="blockTitle"><div><p>DATA SOURCES</p><h3>Provider health</h3></div></div>
+        <div className="blockTitle"><div><p>DATA SOURCES</p><h3>Provider configuration</h3></div></div>
         <div className="providers">{providers.map(x=><div key={x.name}><span className={"dot "+x.status}/><p><b>{x.name}</b><small>{x.kind}</small></p><em>{x.detail}</em></div>)}</div>
       </div>
     </div>
