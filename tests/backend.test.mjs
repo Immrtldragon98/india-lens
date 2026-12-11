@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readJsonLimited,safeError,fetchWithTimeout} from "../lib/server/security.ts";
+import {readJsonLimited,safeError,fetchWithTimeout,rateLimit} from "../lib/server/security.ts";
 import {technicalAnalysis} from "../lib/market-lens/technical.ts";
 
 function candles(count,price=100){return Array.from({length:count},(_,i)=>({time:i,open:price,high:price,low:price,close:price,volume:1000}))}
@@ -82,4 +82,24 @@ test("upstream deadline preserves successful JSON responses",async()=>{
     assert.equal(response.status,201);
     assert.deepEqual(await response.json(),{ok:true});
   }finally{globalThis.fetch=original}
+});
+
+test("rate-limit cleanup preserves another scope's longer active window",()=>{
+  const originalNow=Date.now;
+  let now=1_000_000;
+  const scope=`expiry-${originalNow()}`;
+  Date.now=()=>now;
+  const request=(ip)=>new Request("https://test.local",{headers:{"x-real-ip":ip}});
+  const longClient=request("198.51.100.1");
+  const trigger=request("198.51.100.2");
+  try{
+    assert.equal(rateLimit(longClient,scope+"-long",1,600_000).ok,true);
+    for(let i=0;i<5001;i++)rateLimit(request(`2001:db8::${i.toString(16)}`),scope+"-short",2,1000);
+    now+=2000;
+    rateLimit(trigger,scope+"-short",2,1000);
+    rateLimit(trigger,scope+"-short",2,1000);
+    assert.equal(rateLimit(longClient,scope+"-long",1,600_000).ok,false,"cleanup must not reset an unexpired quota in another scope");
+    now=1_600_000;
+    assert.equal(rateLimit(longClient,scope+"-long",1,600_000).ok,true,"quota resets at its own deadline");
+  }finally{Date.now=originalNow}
 });
