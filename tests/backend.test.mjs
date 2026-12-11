@@ -44,3 +44,39 @@ test("upstream fetch is aborted when its deadline expires",async()=>{
   try{await assert.rejects(fetchWithTimeout("https://test.local",{},5),{name:"AbortError"})}
   finally{globalThis.fetch=original}
 });
+
+test("upstream deadline covers a stalled response body after headers",async()=>{
+  const original=globalThis.fetch;
+  globalThis.fetch=async(_input,init)=>new Response(new ReadableStream({
+    start(controller){
+      const fallback=setTimeout(()=>{controller.enqueue(new TextEncoder().encode("{}"));controller.close()},500);
+      init.signal.addEventListener("abort",()=>{clearTimeout(fallback);controller.error(init.signal.reason)},{once:true});
+    }
+  }));
+  try{
+    const response=await fetchWithTimeout("https://test.local",{},25);
+    await assert.rejects(response.json(),{name:"TimeoutError"});
+  }finally{globalThis.fetch=original}
+});
+
+test("upstream fetch preserves caller cancellation",async()=>{
+  const original=globalThis.fetch;
+  globalThis.fetch=async(_input,init)=>{
+    init.signal.throwIfAborted();
+    return new Response("{}");
+  };
+  const controller=new AbortController();
+  controller.abort();
+  try{await assert.rejects(fetchWithTimeout("https://test.local",{signal:controller.signal}),{name:"AbortError"})}
+  finally{globalThis.fetch=original}
+});
+
+test("upstream deadline preserves successful JSON responses",async()=>{
+  const original=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json"},status:201});
+  try{
+    const response=await fetchWithTimeout("https://test.local",{},500);
+    assert.equal(response.status,201);
+    assert.deepEqual(await response.json(),{ok:true});
+  }finally{globalThis.fetch=original}
+});
