@@ -58,3 +58,20 @@ test("economy briefing failures are visible and unavailable verification numbers
   await expect(result.locator("strong")).toHaveText(["—","—","—","—"]);
   await expect(result).not.toContainText("independently matches");
 });
+
+test("learning depth changes remain consistent when browser storage is blocked",async({page})=>{
+  await page.addInitScript(()=>{
+    Storage.prototype.getItem=()=>{throw new DOMException("Storage blocked","SecurityError")};
+    Storage.prototype.setItem=()=>{throw new DOMException("Storage blocked","SecurityError")};
+  });
+  await page.route("**/api/market/overview",r=>r.fulfill({json:overview}));
+  await page.route("**/api/market/newcomers",r=>r.fulfill({json:{items:[]}}));
+  await page.route("**/api/providers",r=>r.fulfill({json:{providers:[]}}));
+  await page.goto("/");
+  await page.locator(".adaptiveButtons").getByRole("button",{name:"Deep",exact:true}).click();
+  await expect(page.locator(".adaptiveBar")).toContainText("Deep investigator");
+  await expect(page.locator("html")).toHaveAttribute("data-learning","deep");
+  await page.locator(".adaptiveButtons").getByRole("button",{name:"Simple",exact:true}).click();
+  await expect(page.locator(".adaptiveBar")).toContainText("Simple explorer");
+  await expect(page.locator("html")).toHaveAttribute("data-learning","simple");
+});
