@@ -103,12 +103,20 @@ test("home journey survives a null saved learning profile",async({page})=>{
   await page.goto("/");
   await expect(page.locator(".learningJourney")).toBeVisible();
   await expect(page.locator(".journeyProgress")).toContainText("simple mode");
+  await page.locator(".adaptiveButtons").getByRole("button",{name:"Deep",exact:true}).click();
+  await expect(page.locator(".journeyProgress")).toContainText("deep mode");
 });
 
 for(const endpoint of ["/api/wolfram/stats","/api/wolfram/analyze"]){
   test(`${endpoint} rejects malformed observations before upstream analysis`,async({request})=>{
-    const response=await request.post(endpoint,{data:{x:Array(20).fill("invalid"),y:Array(20).fill(1)}});
-    expect(response.status()).toBe(400);
-    expect((await response.json()).error).toBe("Observations must be finite numbers.");
+    for(const field of ["x","y"] as const){
+      for(const invalid of ["invalid",null,false,"","1"]){
+        const body:Record<"x"|"y",unknown[]>={x:Array(20).fill(1),y:Array(20).fill(1)};
+        body[field]=Array(20).fill(invalid);
+        const response=await request.post(endpoint,{data:body});
+        expect(response.status()).toBe(400);
+        expect((await response.json()).error).toBe("Observations must be finite numbers.");
+      }
+    }
   });
 }
