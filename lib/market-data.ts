@@ -1,3 +1,4 @@
+import {fetchWithTimeout} from "./server/security";
 import {marketCompanies,MarketCompany} from "./market-universe";
 import {getTrackedUpstoxQuoteMap} from "./upstox";
 
@@ -19,7 +20,7 @@ function pct(a:number,b:number){return b?((a-b)/b)*100:null}
 async function yahooSnapshot(c:MarketCompany):Promise<MarketSnapshot>{
   try{
     const url=`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(c.yahoo)}?range=1mo&interval=1d&includePrePost=false`;
-    const r=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:300}});
+    const r=await fetchWithTimeout(url,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:300}});
     if(!r.ok)throw new Error("Yahoo "+r.status);
     const j:any=await r.json();
     const result=j?.chart?.result?.[0];
@@ -27,7 +28,7 @@ async function yahooSnapshot(c:MarketCompany):Promise<MarketSnapshot>{
     const timestamps=(result?.timestamp||[]) as number[];
     const meta=result?.meta||{};
     const price=typeof meta.regularMarketPrice==="number"?meta.regularMarketPrice:closes.at(-1)??null;
-    const prev=typeof meta.chartPreviousClose==="number"?meta.chartPreviousClose:closes.at(-2)??null;
+    const prev=closes.at(-2)??(typeof meta.previousClose==="number"?meta.previousClose:null);
     const weekBase=closes.length>=6?closes[closes.length-6]:closes[0];
     const monthBase=closes[0];
     const ts=meta.regularMarketTime||timestamps.at(-1);
@@ -70,18 +71,14 @@ export async function getMarketOverview(){
   return {generatedAt:new Date().toISOString(),coverage:marketCompanies.length,sectors,topGainers,topMonthly};
 }
 
-export const newcomerFallback=[
-  {name:"National Stock Exchange of India",symbol:"NSE",status:"IPO / listing pipeline",source:"NSE public issue data"},
-  {name:"Gaja Alternative Asset Management",symbol:"GAJA",status:"Recent IPO",source:"NSE public issue data"},
-  {name:"Tempsens Instruments (India)",symbol:"TEMPSENS",status:"Recent IPO",source:"NSE public issue data"},
-  {name:"Augmont Enterprises",symbol:"AUGMONT",status:"Recent IPO",source:"NSE public issue data"}
-];
+// No static listings: unavailable live IPO data must remain unavailable.
+export const newcomerFallback:never[]=[];
 
 export async function getNewcomers(){
   const token=process.env.UPSTOX_ANALYTICS_TOKEN;
   if(token){
     try{
-      const r=await fetch("https://api.upstox.com/v2/ipos?status=listed",{headers:{Authorization:`Bearer ${token}`,Accept:"application/json"},next:{revalidate:1800}});
+      const r=await fetchWithTimeout("https://api.upstox.com/v2/ipos?status=listed",{headers:{Authorization:`Bearer ${token}`,Accept:"application/json"},next:{revalidate:1800}});
       if(r.ok){
         const j:any=await r.json();
         const rows=j?.data?.ipos||j?.data||[];
@@ -102,10 +99,10 @@ export async function getNewcomers(){
 
 export function providerStatus(){
   return [
-    {name:"Yahoo Finance",kind:"Equities",status:"active",detail:"No-key market fallback; unofficial endpoint, may be delayed or change."},
-    {name:"Upstox Analytics",kind:"India equities / IPO / news / fundamentals",status:process.env.UPSTOX_ANALYTICS_TOKEN?"active":"ready",detail:process.env.UPSTOX_ANALYTICS_TOKEN?"Free read-only analytics token connected.":"Free 1-year read-only analytics token supported; add UPSTOX_ANALYTICS_TOKEN."},
-    {name:"CoinSwitch PRO",kind:"Crypto",status:process.env.COINSWITCH_API_KEY?"active":"ready",detail:process.env.COINSWITCH_API_KEY?"API credentials configured.":"API access is free but requires a CoinSwitch PRO API key/secret."},
-    {name:"CoinGecko",kind:"Crypto reference",status:process.env.COINGECKO_API_KEY?"active":"ready",detail:process.env.COINGECKO_API_KEY?"Demo API connected.":"Free Demo API supported; add COINGECKO_API_KEY for stable crypto data."},
+    {name:"Yahoo Finance",kind:"Equities",status:"configured",detail:"No-key market fallback; unofficial endpoint, may be delayed or change."},
+    {name:"Upstox Analytics",kind:"India equities / IPO / news / fundamentals",status:process.env.UPSTOX_ANALYTICS_TOKEN?"configured":"ready",detail:process.env.UPSTOX_ANALYTICS_TOKEN?"Free read-only analytics token connected.":"Free 1-year read-only analytics token supported; add UPSTOX_ANALYTICS_TOKEN."},
+    {name:"CoinSwitch PRO",kind:"Crypto",status:process.env.COINSWITCH_API_KEY?"configured":"ready",detail:process.env.COINSWITCH_API_KEY?"API credentials configured.":"API access is free but requires a CoinSwitch PRO API key/secret."},
+    {name:"CoinGecko",kind:"Crypto reference",status:process.env.COINGECKO_API_KEY?"configured":"ready",detail:process.env.COINGECKO_API_KEY?"Demo API connected.":"Free Demo API supported; add COINGECKO_API_KEY for stable crypto data."},
     {name:"Zerodha Kite",kind:"Broker / market data",status:"optional",detail:"Personal APIs are free for orders/account; live and historical market data require Connect."},
     {name:"Moneyview",kind:"Personal finance",status:"not-public",detail:"No documented public market-data developer API found; not used as a data dependency."},
     {name:"NSE / SEBI",kind:"Primary market",status:"reference",detail:"Used as primary-source links for IPO/listing verification."}

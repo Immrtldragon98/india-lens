@@ -1,3 +1,4 @@
+import {fetchWithTimeout} from "../server/security";
 import {db} from "../db";
 import {getRbiOfficialPulse,officialMacroCatalogue} from "../official-india-data";
 
@@ -28,7 +29,7 @@ function rnd(x:number|null,d=2){if(x==null||!Number.isFinite(x))return null;cons
 async function fetchSeries(item:typeof indicators[number]):Promise<EconomySeries>{
   try{
     const url=`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.symbol)}?range=1y&interval=1d&includePrePost=false`;
-    const r=await fetch(url,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:900}});
+    const r=await fetchWithTimeout(url,{headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"},next:{revalidate:900}});
     if(!r.ok)throw new Error(String(r.status));
     const j:any=await r.json();const x=j?.chart?.result?.[0];if(!x)throw new Error("no data");
     const ts=x.timestamp||[],cl=x.indicators?.quote?.[0]?.close||[];
@@ -36,11 +37,11 @@ async function fetchSeries(item:typeof indicators[number]):Promise<EconomySeries
     const vals=h.map(p=>p.v),latest=vals.at(-1)??null,prev=vals.at(-2)??null;
     const week=vals.length>=6?vals[vals.length-6]:vals[0]??null;
     const month=vals.length>=22?vals[vals.length-22]:vals[0]??null;
-    const w30=vals.slice(-30),w60=vals.slice(-60),m30=avg(w30),s60=sd(w60);
+    const w30=vals.slice(-30),w60=vals.slice(-60),m30=avg(w30),m60=avg(w60),s60=sd(w60);
     const returns:number[]=[];for(let i=Math.max(1,vals.length-30);i<vals.length;i++)returns.push((vals[i]/vals[i-1]-1)*100);
     return {code:item.code,name:item.name,symbol:item.symbol,unit:item.unit,category:item.category,
       latest:rnd(latest),dayPct:rnd(pct(latest,prev)),weekPct:rnd(pct(latest,week)),monthPct:rnd(pct(latest,month)),
-      z60:rnd(latest!=null&&m30!=null&&s60?((latest-m30)/s60):null),mean30:rnd(m30),median30:rnd(median(w30)),vol30:rnd(sd(returns)),
+      z60:rnd(latest!=null&&m60!=null&&s60?((latest-m60)/s60):null),mean30:rnd(m30),median30:rnd(median(w30)),vol30:rnd(sd(returns)),
       history:h.slice(-252),source:"Yahoo Finance public market data"};
   }catch{
     return {code:item.code,name:item.name,symbol:item.symbol,unit:item.unit,category:item.category,latest:null,dayPct:null,weekPct:null,monthPct:null,z60:null,mean30:null,median30:null,vol30:null,history:[],source:"Unavailable"};
@@ -68,7 +69,7 @@ function tagHeadline(title:string){
 
 async function fetchEconomyNews(){
   try{
-    const r=await fetch("https://government.economictimes.indiatimes.com/rss/economy",{next:{revalidate:21600},headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"}});
+    const r=await fetchWithTimeout("https://government.economictimes.indiatimes.com/rss/economy",{next:{revalidate:21600},headers:{"User-Agent":"Mozilla/5.0 IndiaLens/1.0"}});
     if(!r.ok)return[];const xml=await r.text();
     const items=[...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)].slice(0,12);
     return items.map(m=>{
