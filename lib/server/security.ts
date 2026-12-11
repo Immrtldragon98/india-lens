@@ -51,7 +51,7 @@ export async function readJsonLimited(req:Request,maxBytes=100_000){
   const bytes=new Uint8Array(total);let offset=0;
   for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength}
   const text=new TextDecoder().decode(bytes);
-  return text?JSON.parse(text):{};
+  try{return text?JSON.parse(text):{}}catch{throw new Error("INVALID_JSON")}
 }
 
 export async function fetchWithTimeout(input:RequestInfo|URL,init:RequestInit={},timeoutMs=12_000){
@@ -63,6 +63,6 @@ export async function fetchWithTimeout(input:RequestInfo|URL,init:RequestInit={}
 
 export function safeError(e:unknown,fallback:string){
   if(e instanceof Error&&e.message==="REQUEST_TOO_LARGE")return {message:"Request is too large.",status:413};
-  if(e instanceof SyntaxError)return {message:"Invalid JSON request.",status:400};
+  if(e instanceof Error&&e.message==="INVALID_JSON")return {message:"Invalid JSON request.",status:400};
   return {message:fallback,status:500};
 }

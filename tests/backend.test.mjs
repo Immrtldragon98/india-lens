@@ -35,6 +35,7 @@ test("malformed JSON maps to a client error and internal details remain private"
   try{await readJsonLimited(new Request("https://test.local",{method:"POST",body:"{"}))}catch(error){caught=error}
   assert.deepEqual(safeError(caught,"Research failed"),{message:"Invalid JSON request.",status:400});
   assert.deepEqual(safeError(new Error("secret configuration"),"Research failed"),{message:"Research failed",status:500});
+  assert.deepEqual(safeError(new SyntaxError("upstream JSON failed"),"Research failed"),{message:"Research failed",status:500});
 });
 
 test("upstream fetch is aborted when its deadline expires",async()=>{
