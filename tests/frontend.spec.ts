@@ -71,6 +71,7 @@ test("learning depth changes remain consistent when browser storage is blocked",
   await page.locator(".adaptiveButtons").getByRole("button",{name:"Deep",exact:true}).click();
   await expect(page.locator(".adaptiveBar")).toContainText("Deep investigator");
   await expect(page.locator("html")).toHaveAttribute("data-learning","deep");
+  await expect(page.locator(".journeyProgress")).toContainText("deep mode");
   await page.locator(".adaptiveButtons").getByRole("button",{name:"Simple",exact:true}).click();
   await expect(page.locator(".adaptiveBar")).toContainText("Simple explorer");
   await expect(page.locator("html")).toHaveAttribute("data-learning","simple");
@@ -93,3 +94,21 @@ test("learning mode selection exposes pressed state and supports keyboard activa
   await expect(buttons.getByRole("button",{name:"Auto",exact:true,pressed:true})).toBeVisible();
   await expect(buttons.getByRole("button",{name:"Deep",exact:true,pressed:false})).toBeVisible();
 });
+
+test("home journey survives a null saved learning profile",async({page})=>{
+  await page.addInitScript(()=>localStorage.setItem("indiaLensLearningProfile","null"));
+  await page.route("**/api/market/overview",r=>r.fulfill({json:overview}));
+  await page.route("**/api/market/newcomers",r=>r.fulfill({json:{items:[]}}));
+  await page.route("**/api/providers",r=>r.fulfill({json:{providers:[]}}));
+  await page.goto("/");
+  await expect(page.locator(".learningJourney")).toBeVisible();
+  await expect(page.locator(".journeyProgress")).toContainText("simple mode");
+});
+
+for(const endpoint of ["/api/wolfram/stats","/api/wolfram/analyze"]){
+  test(`${endpoint} rejects malformed observations before upstream analysis`,async({request})=>{
+    const response=await request.post(endpoint,{data:{x:Array(20).fill("invalid"),y:Array(20).fill(1)}});
+    expect(response.status()).toBe(400);
+    expect((await response.json()).error).toBe("Observations must be finite numbers.");
+  });
+}
