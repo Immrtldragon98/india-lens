@@ -3,7 +3,6 @@ import {useState} from "react";
 import Link from "next/link";
 export default function SectorStory({sector}:{sector:any}){
  const [step,setStep]=useState(0);
- const [guide,setGuide]=useState(false);
  const stories:any={
  financials:["Money moves through banks and lenders.","When deposits and credit grow, households and businesses can spend or invest more.","Watch credit growth, deposit cost and bad loans.","Then ask which banks grow without weakening loan quality."],
  technology:["India sells technology work and software to the world.","Global business spending can flow into Indian IT revenue, jobs and foreign currency earnings.","Watch client spending, deal wins, hiring and margins.","Then ask which companies have durable skills, clients and pricing power."],

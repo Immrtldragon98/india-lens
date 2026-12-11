@@ -1,11 +1,11 @@
 "use client";
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 
 type Company={symbol:string;name:string;sector:string;industry:string};
 type Level="starter"|"learner"|"analyst";
 
 export default function MarketLensAgent({companies,initialSymbol,initialQuestion}:{companies:Company[];initialSymbol?:string;initialQuestion?:string}){
-  const [symbol,setSymbol]=useState(initialSymbol||"RELIANCE");
+  const [symbol,setSymbol]=useState(companies.some(c=>c.symbol===initialSymbol)?initialSymbol!:(companies.find(c=>c.symbol==="RELIANCE")?.symbol||companies[0]?.symbol||"RELIANCE"));
   const [level,setLevel]=useState<Level>("starter");
   const [analyses,setAnalyses]=useState(0);
   const [data,setData]=useState<any>(null);
@@ -14,11 +14,15 @@ export default function MarketLensAgent({companies,initialSymbol,initialQuestion
   const [question,setQuestion]=useState(initialQuestion||"");
   const [answer,setAnswer]=useState("");
   const [asking,setAsking]=useState(false);
+  const running=useRef(false);
+  const askingRef=useRef(false);
+  const analysisVersion=useRef(0);
 
   useEffect(()=>{
     const applyGlobal=(incoming?:any)=>{
-      const count=Number(localStorage.getItem("marketLensAnalyses")||0);setAnalyses(count);
+      let count=0;
       try{
+        count=Number(localStorage.getItem("marketLensAnalyses")||0)||0;setAnalyses(count);
         const raw=localStorage.getItem("indiaLensLearningProfile");
         const p=incoming||(raw?JSON.parse(raw):null);
         if(p?.level==="deep")setLevel("analyst");
@@ -58,25 +62,28 @@ export default function MarketLensAgent({companies,initialSymbol,initialQuestion
   }
 
   async function run(){
+    if(running.current)return;
+    running.current=true;analysisVersion.current++;
     setLoading(true);setError("");setData(null);setAnswer("");
     try{
       const mode=level==="analyst"?"analyst":"beginner";
       const r=await fetch("/api/market-lens/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({symbol,mode})});
       const j=await r.json();if(!r.ok)throw new Error(j.error||"Analysis failed");
       setData(j);
-      const next=analyses+1;setAnalyses(next);localStorage.setItem("marketLensAnalyses",String(next));
+      const next=analyses+1;setAnalyses(next);try{localStorage.setItem("marketLensAnalyses",String(next))}catch{}
       updateLearning(["companies","fundamentals","technical","markets"],6);
-    }catch(e:any){setError(e?.message||"Analysis failed")}finally{setLoading(false)}
+    }catch(e:any){setError(e?.message||"Analysis failed")}finally{running.current=false;setLoading(false)}
   }
 
   async function ask(q?:string){
-    const text=(q||question).trim();if(!text||!data)return;
+    const text=(q||question).trim();if(!text||!data||askingRef.current||running.current)return;
+    askingRef.current=true;const version=analysisVersion.current;
     setQuestion(text);setAsking(true);setAnswer("");
     try{
       const compact={company:data.company,simpleBusiness:data.simpleBusiness,gaja:data.gaja,predictionExplanation:data.predictionExplanation,fundamental:data.fundamental,metrics:data.metrics,technical:data.technical,scenario:data.scenario,assumptions:data.assumptions};
       const r=await fetch("/api/market-lens/ask",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({question:text,analysis:compact,level})});
-      const j=await r.json();if(!r.ok)throw new Error(j.error||"Tutor failed");setAnswer(j.answer);updateLearning(["fundamentals","companies"],3);
-    }catch(e:any){setAnswer(e?.message||"Tutor unavailable")}finally{setAsking(false)}
+      const j=await r.json();if(!r.ok)throw new Error(j.error||"Tutor failed");if(version!==analysisVersion.current)return;setAnswer(j.answer);updateLearning(["fundamentals","companies"],3);
+    }catch(e:any){if(version===analysisVersion.current)setAnswer(e?.message||"Tutor unavailable")}finally{askingRef.current=false;setAsking(false)}
   }
 
   const metric=(label:string,v:any,suffix="")=><div><small>{label}</small><strong>{v==null?"—":typeof v==="number"?v.toLocaleString("en-IN",{maximumFractionDigits:2})+suffix:String(v)}</strong></div>;
@@ -100,25 +107,25 @@ export default function MarketLensAgent({companies,initialSymbol,initialQuestion
         </div>
       </div>
       <div className="agentControls">
-        <label>Company<select value={symbol} onChange={e=>setSymbol(e.target.value)}>{companies.map(c=><option key={c.symbol} value={c.symbol}>{c.name} · {c.symbol}</option>)}</select></label>
-        <button onClick={run} disabled={loading}>{loading?"Understanding company…":"Explain this stock →"}</button>
+        <label>Company<select disabled={loading} value={symbol} onChange={e=>setSymbol(e.target.value)}>{companies.map(c=><option key={c.symbol} value={c.symbol}>{c.name} · {c.symbol}</option>)}</select></label>
+        <button onClick={run} disabled={loading||!companies.length}>{loading?"Understanding company…":"Explain this stock →"}</button>
       </div>
       <p className="agentHint">Market Lens reveals more detail as you learn. You can always switch back to Simple mode.</p>
     </section>
 
-    {error&&<div className="agentError">{error}</div>}
+    {error&&<div role="alert" className="agentError">{error}</div>}
     {loading&&<div className="agentLoading">1. Understanding the business → 2. Checking fundamentals → 3. Making assumptions → 4. Verifying with price behaviour → 5. Correcting the view…</div>}
 
     {data&&<div className="agentResults">
       <section className="gajaJourney">
         <div className="agentBlockTitle"><p>GAJA / START HERE</p><h3>Understand the stock before analysing the stock.</h3></div>
         <blockquote>{data.gaja?.goldenRule}</blockquote>
-        <div className="gajaSteps">{data.gaja?.steps?.map((s:any,i:number)=><button key={s.key} onClick={()=>ask(s.question)}><em>{i+1}</em><small>{s.key.replace("2","")}</small><h4>{s.title}</h4><b>{s.question}</b><p>{s.plain}</p><span>Ask Market Lens about this →</span></button>)}</div>
+        <div className="gajaSteps">{data.gaja?.steps?.map((s:any,i:number)=><button key={s.key} disabled={asking} onClick={()=>ask(s.question)}><em>{i+1}</em><small>{s.key.replace("2","")}</small><h4>{s.title}</h4><b>{s.question}</b><p>{s.plain}</p><span>Ask Market Lens about this →</span></button>)}</div>
         <details className="gajaChecklist"><summary>Open the full GAJA thinking checklist</summary><div>{data.gaja?.checklist?.map((x:any)=><article key={x.title}><b>{x.title}</b><p>{x.prompt}</p></article>)}</div></details>
       </section>
       <section className="agentHeroCard">
         <div><p className="eyebrow">{data.company.sector} / {data.company.industry}</p><h2>{data.company.name}</h2><p>{data.simpleBusiness}</p></div>
-        <div className="agentVerdict"><small>WHAT THE EVIDENCE SAYS</small><strong>{data.scenario.direction==="up"?"Leans upward":data.scenario.direction==="down"?"Leans downward":"Mixed"}</strong><span>{data.scenario.confidence}% confidence · {data.verification.verdict.toLowerCase()}</span></div>
+        <div className="agentVerdict"><small>WHAT THE EVIDENCE SAYS</small><strong>{data.scenario.direction==="up"?"Leans upward":data.scenario.direction==="down"?"Leans downward":"Mixed"}</strong><span>{data.scenario.confidence}/100 heuristic evidence score · {data.verification.verdict.toLowerCase()}</span><span>This score is not a calibrated probability.</span></div>
       </section>
 
       <section className="agentBlock whyPrediction">
@@ -178,9 +185,9 @@ export default function MarketLensAgent({companies,initialSymbol,initialQuestion
       <section className="agentBlock tutorBlock">
         <div className="agentBlockTitle"><p>TALK THROUGH THE COMPANY</p><h3>Use Market Lens like a patient research partner.</h3></div>
         <div className="quickQuestions">
-          {["Explain what this company actually sells","Who pays this company and why?","What can make this business 2× bigger?","What can kill this thesis?"].map(q=><button key={q} onClick={()=>ask(q)}>{q}</button>)}
+          {["Explain what this company actually sells","Who pays this company and why?","What can make this business 2× bigger?","What can kill this thesis?"].map(q=><button key={q} disabled={asking} onClick={()=>ask(q)}>{q}</button>)}
         </div>
-        <div className="tutorInput"><input value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>e.key==="Enter"&&ask()} placeholder="Ask: Why does debt matter? What is support? Why is this risky?"/><button onClick={()=>ask()} disabled={asking}>{asking?"Thinking…":"Ask →"}</button></div>
+        <div className="tutorInput"><input aria-label="Question about this company" value={question} onChange={e=>setQuestion(e.target.value)} onKeyDown={e=>e.key==="Enter"&&ask()} placeholder="Ask: Why does debt matter? What is support? Why is this risky?"/><button onClick={()=>ask()} disabled={asking||!question.trim()}>{asking?"Thinking…":"Ask →"}</button></div>
         {answer&&<div className="tutorAnswer"><b>Market Lens explains:</b><p>{answer}</p></div>}
       </section>
 

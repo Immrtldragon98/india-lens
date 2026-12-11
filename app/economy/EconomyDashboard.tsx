@@ -1,21 +1,16 @@
 "use client";
-import {useEffect,useMemo,useState} from "react";
+import {useEffect,useMemo,useRef,useState} from "react";
 
 type Pt={t:number;v:number};
 type Series={code:string;name:string;unit:string;category:string;latest:number|null;dayPct:number|null;weekPct:number|null;monthPct:number|null;z60:number|null;mean30:number|null;median30:number|null;vol30:number|null;history:Pt[];source:string};
 type Dash={generatedAt:string;series:Series[];rbi:any;news:any[];correlations:any[];releaseBoard:any[]};
 
+const isNumeric=(value:unknown)=>value!==null&&value!==undefined&&value!==""&&Number.isFinite(Number(value));
 const pct=(n:number|null)=>n==null?"—":`${n>=0?"+":""}${n.toFixed(2)}%`;
 const fmt=(n:number|null)=>n==null?"—":n.toLocaleString("en-IN",{maximumFractionDigits:2});
 const mean=(xs:number[])=>xs.length?xs.reduce((a,b)=>a+b,0)/xs.length:null;
 const sd=(xs:number[])=>{if(xs.length<2)return null;const m=mean(xs)!;return Math.sqrt(xs.reduce((s,x)=>s+(x-m)**2,0)/(xs.length-1))};
 
-function corrFor(d:Dash|null,a:string,b:string){if(!d)return null;const x=d.correlations.find((c:any)=>(c.a===a&&c.b===b)||(c.a===b&&c.b===a));return x?.value??null}
-function align(a?:Series,b?:Series){
-  if(!a||!b)return[] as {t:number;x:number;y:number}[];
-  const bm=new Map(b.history.map(p=>[p.t,p.v]));
-  return a.history.map(p=>({t:p.t,x:p.v,y:bm.get(p.t)})).filter((p:any)=>Number.isFinite(p.y)) as {t:number;x:number;y:number}[];
-}
 function pearsonPairs(rows:{x:number;y:number}[]){
   if(rows.length<3)return null;const ax=rows.map(r=>r.x),ay=rows.map(r=>r.y),mx=mean(ax)!,my=mean(ay)!;
   const num=rows.reduce((s,r)=>s+(r.x-mx)*(r.y-my),0),dx=Math.sqrt(ax.reduce((s,v)=>s+(v-mx)**2,0)),dy=Math.sqrt(ay.reduce((s,v)=>s+(v-my)**2,0));
@@ -57,7 +52,7 @@ function RollingChart({points}:{points:{t:number;v:number}[]}){
 }
 function Histogram({series}:{series?:Series}){
   const vals=returns(series).map(x=>x.v);if(vals.length<10)return <div className="chartEmpty">Not enough observations.</div>;
-  const m=mean(vals)!,s=sd(vals)||1,bins=12,min=Math.min(...vals),max=Math.max(...vals),width=(max-min)/bins||1,counts=Array(bins).fill(0);
+  const m=mean(vals)!,s=sd(vals)??0,bins=12,min=Math.min(...vals),max=Math.max(...vals),width=(max-min)/bins||1,counts=Array(bins).fill(0);
   vals.forEach(v=>counts[Math.min(bins-1,Math.floor((v-min)/width))]++);const top=Math.max(...counts);
   return <div><div className="histogram">{counts.map((n,i)=><i key={i} style={{height:`${12+70*n/(top||1)}px`}} title={`${n} observations`}/>)}</div><p className="mathHint">Average daily move {m.toFixed(2)}% · standard deviation {s.toFixed(2)}%</p></div>
 }
@@ -85,11 +80,18 @@ export default function EconomyDashboard(){
   const [mathAgentLoading,setMathAgentLoading]=useState(false);
   const [transmission,setTransmission]=useState("crude");
   const [selectedExposure,setSelectedExposure]=useState<any>(null);
+  const [briefingError,setBriefingError]=useState("");
+  const [loading,setLoading]=useState(false);
+  const loadingRef=useRef(false);
+  const briefingRef=useRef(false);
+  const pairVersion=useRef(0);
 
   async function load(){
-    setError("");
+    if(loadingRef.current)return;
+    loadingRef.current=true;setLoading(true);setError("");
     try{const r=await fetch("/api/economy",{cache:"no-store"});const j=await r.json();if(!r.ok)throw new Error(j.error||"Economy feed unavailable");setData(j)}
     catch(e:any){setError(e?.message||"Economy feed unavailable")}
+    finally{loadingRef.current=false;setLoading(false)}
   }
   function updateLearning(domains:string[],amount=5){
     try{
@@ -106,12 +108,14 @@ export default function EconomyDashboard(){
   }
 
   async function loadBriefing(){
-    setBriefingLoading(true);
+    if(briefingRef.current)return;
+    briefingRef.current=true;setBriefingLoading(true);setBriefingError("");
     try{
       const level=document.documentElement.dataset.learning||"simple";
       const r=await fetch("/api/economy/briefing?level="+encodeURIComponent(level),{cache:"no-store"});
-      const j=await r.json();if(r.ok){setBriefing(j.briefing||"");setBriefingSource(j.source||"")}
-    }finally{setBriefingLoading(false)}
+      const j=await r.json();if(!r.ok)throw new Error(j.error||"Briefing unavailable");setBriefing(j.briefing||"");setBriefingSource(j.source||"");
+    }catch(e:any){setBriefingError(e?.message||"Briefing unavailable. Try again.")}
+    finally{briefingRef.current=false;setBriefingLoading(false)}
   }
   useEffect(()=>{
     load();loadBriefing();
@@ -122,8 +126,10 @@ export default function EconomyDashboard(){
     const id=setInterval(()=>{load();loadBriefing()},900000);return()=>clearInterval(id)
   },[]);
 
+  useEffect(()=>{pairVersion.current++;setWolfram(null);setMathAgent(null);setWolframError("")},[x,y,data]);
+
   const xs=data?.series.find(s=>s.code===x),ys=data?.series.find(s=>s.code===y);
-  const levelPairs=useMemo(()=>align(xs,ys),[xs,ys]);
+  
   const returnPairs=useMemo(()=>{
     const a=returns(xs),b=returns(ys),bm=new Map(b.map(p=>[p.t,p.v]));
     return a.map(p=>({x:p.v,y:bm.get(p.t)})).filter((p:any)=>Number.isFinite(p.y)) as {x:number;y:number}[];
@@ -182,51 +188,58 @@ export default function EconomyDashboard(){
     updateLearning(["macro","statistics"],8);
     const next=[item,...journal].slice(0,30);
     setJournal(next);
-    localStorage.setItem("indiaLensHypothesisJournal",JSON.stringify(next));
+    try{localStorage.setItem("indiaLensHypothesisJournal",JSON.stringify(next))}catch{}
     const supported=next.filter((z:any)=>z.matched).length;
     setScore({tested:next.length,supported,challenged:next.length-supported});
   }
 
   async function verifyWithWolfram(){
+    if(wolframLoading)return;
+    const version=pairVersion.current;
     setWolframLoading(true);setWolframError("");setWolfram(null);
     try{
       const payload={x:returnPairs.map(r=>r.x),y:returnPairs.map(r=>r.y)};
       const r=await fetch("/api/wolfram/stats",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
       const j=await r.json();
       if(!r.ok)throw new Error(j.error||"Wolfram verification failed");
+      if(version!==pairVersion.current)return;
       setWolfram(j);updateLearning(["statistics"],6);
-    }catch(e:any){setWolframError(e?.message||"Wolfram verification failed")}
+    }catch(e:any){if(version===pairVersion.current)setWolframError(e?.message||"Wolfram verification failed")}
     finally{setWolframLoading(false)}
   }
 
   async function runMathAgent(){
+    if(mathAgentLoading)return;
+    const version=pairVersion.current;
     setMathAgentLoading(true);setWolframError("");setMathAgent(null);
     try{
       const payload={x:returnPairs.map(r=>r.x),y:returnPairs.map(r=>r.y)};
       const r=await fetch("/api/wolfram/analyze",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
       const j=await r.json();if(!r.ok)throw new Error(j.error||"Math Agent failed");
+      if(version!==pairVersion.current)return;
       setMathAgent(j);updateLearning(["statistics","macro"],8);
-    }catch(e:any){setWolframError(e?.message||"Math Agent failed")}
+    }catch(e:any){if(version===pairVersion.current)setWolframError(e?.message||"Math Agent failed")}
     finally{setMathAgentLoading(false)}
   }
 
   function clearJournal(){
     setJournal([]);setScore({tested:0,supported:0,challenged:0});
-    localStorage.removeItem("indiaLensHypothesisJournal");
+    try{localStorage.removeItem("indiaLensHypothesisJournal")}catch{}
   }
 
   return <main>
     <section className="economyHero">
       <p className="eyebrow">INDIA LENS / ECONOMY LAB</p><h1>Play with the Indian economy.</h1>
       <p>Markets move every day. GST, inflation, GDP and reserves update on their own release schedules. India Lens keeps the clocks separate, then connects them so you can see cause, reaction and evidence.</p>
-      <div className="economyActions"><button onClick={load}>Refresh now</button><span>{data?.generatedAt?new Date(data.generatedAt).toLocaleString("en-IN"):"Loading…"}</span></div>
+      <div className="economyActions"><button onClick={load} disabled={loading}>{loading?"Refreshing…":"Refresh now"}</button><span>{data?.generatedAt?new Date(data.generatedAt).toLocaleString("en-IN"):"Loading…"}</span></div>
     </section>
 
     {error&&<div className="economyError">{error}</div>}
 
     <section className="economySection briefingLab">
       <div className="economyTitle"><p>00 / TODAY IN INDIA</p><h2>Your daily economy story.</h2><span>Market data + economy headlines are condensed into one beginner-friendly briefing.</span></div>
-      <div className="briefingCard"><div className="briefingTop"><span>{briefingSource||"India Lens"}</span><button onClick={loadBriefing} disabled={briefingLoading}>{briefingLoading?"Refreshing…":"Refresh briefing"}</button></div><pre>{briefing||"Building today's story…"}</pre></div>
+      <div className="briefingCard"><div className="briefingTop"><span>{briefingSource||"India Lens"}</span><button onClick={loadBriefing} disabled={briefingLoading}>{briefingLoading?"Refreshing…":"Refresh briefing"}</button></div><pre>{briefing||(briefingLoading?"Building today's story…":"No briefing available.")}</pre></div>
+      {briefingError&&<p role="alert">{briefingError}</p>}
     </section>
 
     <section className="economySection">
@@ -242,14 +255,14 @@ export default function EconomyDashboard(){
     <section className="economySection raceLab">
       <div className="economyTitle"><p>03 / RACE TO 100</p><h2>Put different markets on the same starting line.</h2><span>Every series starts at 100 so you can compare relative movement directly.</span></div>
       <div className="raceControls">{[30,90,180,252].map(n=><button key={n} onClick={()=>setRaceWindow(n)} className={raceWindow===n?"on":""}>{n===252?"1Y":n+"D"}</button>)}</div>
-      <div className="raceGrid">{raceSeries.sort((a:any,b:any)=>(b.end??0)-(a.end??0)).map((s:any,i:number)=><article key={s.code}><span>#{i+1}</span><h3>{s.name}</h3><strong>{s.end==null?"—":s.end.toFixed(1)}</strong><p>{s.end==null?"":(s.end>=100?"+":"")+((s.end-100).toFixed(1))+"% from start"}</p><div className="sparkline">{s.points.filter((_:any,j:number)=>j%Math.max(1,Math.floor(s.points.length/24))===0).map((p:any,j:number)=><i key={j} style={{height:Math.max(3,Math.min(42,18+(p.v-100)*1.5))}} title={p.v.toFixed(1)}/>)}</div></article>)}</div>
+      <div className="raceGrid">{[...raceSeries].sort((a:any,b:any)=>(b.end??0)-(a.end??0)).map((s:any,i:number)=><article key={s.code}><span>#{i+1}</span><h3>{s.name}</h3><strong>{s.end==null?"—":s.end.toFixed(1)}</strong><p>{s.end==null?"":(s.end>=100?"+":"")+((s.end-100).toFixed(1))+"% from start"}</p><div className="sparkline">{s.points.filter((_:any,j:number)=>j%Math.max(1,Math.floor(s.points.length/24))===0).map((p:any,j:number)=><i key={j} style={{height:Math.max(3,Math.min(42,18+(p.v-100)*1.5))}} title={p.v.toFixed(1)}/>)}</div></article>)}</div>
     </section>
 
     <section className="economySection transmissionLab">
       <div className="economyTitle"><p>04 / TRANSMISSION MAP</p><h2>Follow a shock through India.</h2><span>A causal-learning map: mechanism first, then observable evidence. Arrows are hypotheses to test, not claims that one variable alone causes the next.</span></div>
       <div className="transmissionTabs">{[
         ["crude","Crude oil"],["rupee","Rupee"],["rates","Interest rates"]
-      ].map(([k,label])=><button key={k} className={transmission===k?"on":""} onClick={()=>{setTransmission(k);updateLearning(["macro"],3)}}>{label}</button>)}</div>
+      ].map(([k,label])=><button key={k} className={transmission===k?"on":""} onClick={()=>{setTransmission(k);setSelectedExposure(null);updateLearning(["macro"],3)}}>{label}</button>)}</div>
       {transmission==="crude"&&<div className="transmissionFlow">
         <article><small>SHOCK</small><b>Brent crude ↑</b><span>Imported energy costs can rise</span></article><i>→</i>
         <article><small>EXTERNAL</small><b>Import bill ↑</b><span>More foreign currency may be needed</span></article><i>→</i>
@@ -292,17 +305,17 @@ export default function EconomyDashboard(){
       </div>
       {mathAgent&&<div className="mathAgentResult">
         <article><small>SAMPLE</small><strong>{mathAgent.count}</strong><span>matched days</span></article>
-        <article><small>P-VALUE</small><strong>{Number.isFinite(Number(mathAgent.pValue))?Number(mathAgent.pValue).toPrecision(3):"—"}</strong><span>{mathAgent.interpretation?.significance}</span></article>
-        <article><small>BEST TESTED LAG</small><strong>{mathAgent.bestLagDays??"—"}D</strong><span>r {Number.isFinite(Number(mathAgent.bestLagCorrelation))?Number(mathAgent.bestLagCorrelation).toFixed(2):"—"}</span></article>
-        <article><small>REGIME Δr</small><strong>{Number.isFinite(Number(mathAgent.regimeChange))?Number(mathAgent.regimeChange).toFixed(2):"—"}</strong><span>early → recent</span></article>
+        <article><small>P-VALUE</small><strong>{isNumeric(mathAgent.pValue)?Number(mathAgent.pValue).toPrecision(3):"—"}</strong><span>{mathAgent.interpretation?.significance}</span></article>
+        <article><small>BEST TESTED LAG</small><strong>{mathAgent.bestLagDays??"—"}D</strong><span>r {isNumeric(mathAgent.bestLagCorrelation)?Number(mathAgent.bestLagCorrelation).toFixed(2):"—"}</span></article>
+        <article><small>REGIME Δr</small><strong>{isNumeric(mathAgent.regimeChange)?Number(mathAgent.regimeChange).toFixed(2):"—"}</strong><span>early → recent</span></article>
         <div><b>{mathAgent.interpretation?.lagText}</b><p>{mathAgent.interpretation?.regime}</p><em>{mathAgent.interpretation?.caution}</em></div>
       </div>}
       {wolfram&&<div className="wolframResult">
-        <div><small>WOLFRAM CORRELATION</small><strong>{Number(wolfram.correlation).toFixed(3)}</strong></div>
-        <div><small>WOLFRAM SLOPE</small><strong>{Number(wolfram.slope).toFixed(3)}</strong></div>
-        <div><small>WOLFRAM R²</small><strong>{Number(wolfram.r2).toFixed(3)}</strong></div>
-        <div><small>P-VALUE</small><strong>{Number.isFinite(Number(wolfram.pValue))?Number(wolfram.pValue).toPrecision(3):"—"}</strong></div>
-        <p>{Math.abs((Number(wolfram.correlation)||0)-(corr||0))<0.002?"✓ Wolfram independently matches the India Lens correlation.":"The external result differs from the local calculation; treat this as a signal to inspect the data alignment."} <span>{wolfram.count} matched observations · {wolfram.provider}</span></p>
+        <div><small>WOLFRAM CORRELATION</small><strong>{isNumeric(wolfram.correlation)?Number(wolfram.correlation).toFixed(3):"—"}</strong></div>
+        <div><small>WOLFRAM SLOPE</small><strong>{isNumeric(wolfram.slope)?Number(wolfram.slope).toFixed(3):"—"}</strong></div>
+        <div><small>WOLFRAM R²</small><strong>{isNumeric(wolfram.r2)?Number(wolfram.r2).toFixed(3):"—"}</strong></div>
+        <div><small>P-VALUE</small><strong>{isNumeric(wolfram.pValue)?Number(wolfram.pValue).toPrecision(3):"—"}</strong></div>
+        <p>{isNumeric(wolfram.correlation)&&corr!=null&&Math.abs(Number(wolfram.correlation)-corr)<0.002?"✓ Wolfram independently matches the India Lens correlation.":"The external result differs from the local calculation; treat this as a signal to inspect the data alignment."} <span>{wolfram.count} matched observations · {wolfram.provider}</span></p>
       </div>}
       <div className="chartGrid">
         <article><div className="chartTitle"><b>Scatter plot</b><span>{xs?.name} return vs {ys?.name} return</span></div><Scatter rows={returnPairs}/></article>
@@ -321,7 +334,7 @@ export default function EconomyDashboard(){
         <select value={hypY} onChange={e=>setHypY(e.target.value)}>{data?.series.map(s=><option key={s.code} value={s.code}>{s.name}</option>)}</select>
         <button onClick={testHypothesis}>Test my idea →</button>
       </div>
-      {hypResult&&<div className={"hypothesisResult "+(hypResult.matched?"supported":"challenged")}><small>{hypResult.matched?"SUPPORTED DIRECTION":"CHALLENGED DIRECTION"}</small><h3>{hypResult.text}</h3>{hypResult.ok&&<p>Correlation {hypResult.r.toFixed(3)} · R² {hypResult.fit?.r2?.toFixed(3)??"—"} · {hypResult.count} matched trading days. This is evidence about historical co-movement, not proof of causation or a forecast.</p>}</div>}
+      {hypResult&&<div className={"hypothesisResult "+(hypResult.matched?"supported":"challenged")}><small>{!hypResult.ok?"INSUFFICIENT DATA":hypResult.matched?"SUPPORTED DIRECTION":"CHALLENGED DIRECTION"}</small><h3>{hypResult.text}</h3>{hypResult.ok&&<p>Correlation {hypResult.r.toFixed(3)} · R² {hypResult.fit?.r2?.toFixed(3)??"—"} · {hypResult.count} matched trading days. This is evidence about historical co-movement, not proof of causation or a forecast.</p>}</div>}
       <div className="hypothesisExamples"><span>Try:</span><button onClick={()=>{setHypX("brent");setHypY("usdinr");setHypSign("same")}}>Oil ↑ ↔ USD/INR ↑</button><button onClick={()=>{setHypX("indiavix");setHypY("nifty50");setHypSign("opposite")}}>VIX ↑ ↔ NIFTY ↓</button><button onClick={()=>{setHypX("gold");setHypY("nifty50");setHypSign("opposite")}}>Gold ↑ ↔ NIFTY ↓</button></div>
       <div className="hypothesisScore">
         <div><small>HYPOTHESES TESTED</small><strong>{score.tested}</strong></div>
